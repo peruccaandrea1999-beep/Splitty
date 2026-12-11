@@ -30,9 +30,12 @@ interface SpacesStartViewProps {
   activitiesBySpace: Record<string, SpaceActivity[]>;
   currentUid: string;
   userDisplayName: string;
+  userPhotoUrl?: string;
+  userStatusText?: string;
   spaceLastSeenMs?: Record<string, number>;
   onSelectSpace: (spaceId: string, initialTab?: 'dashboard' | 'shopping') => void;
   onOpenNewSpace: () => void;
+  onOpenProfile: () => void;
   onMarkAllRead: () => void;
 }
 
@@ -55,9 +58,12 @@ export function SpacesStartView({
   activitiesBySpace,
   currentUid,
   userDisplayName,
+  userPhotoUrl,
+  userStatusText,
   spaceLastSeenMs,
   onSelectSpace,
   onOpenNewSpace,
+  onOpenProfile,
   onMarkAllRead,
 }: SpacesStartViewProps) {
   const [mobileView, setMobileView] = useState<'spaces' | 'notifications'>('spaces');
@@ -110,25 +116,62 @@ export function SpacesStartView({
     <div className="space-y-5">
       {/* Start Header */}
       <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold text-slate-500">Ciao, {firstName}</p>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight font-display mt-0.5 text-balance">
-            I tuoi spazi condivisi
-          </h1>
-          <p className="text-sm text-slate-500 mt-1 tabular-nums">
-            <span>
-              {spaces.length} {spaces.length === 1 ? 'gruppo attivo' : 'gruppi attivi'}
+        <div className="flex items-start gap-3.5 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            title="Modifica foto profilo e nome"
+            aria-label="Modifica profilo"
+            className="relative shrink-0 rounded-full group cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+          >
+            <Avatar name={userDisplayName} photoURL={userPhotoUrl} size="lg" />
+            <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-600 text-white text-[10px] font-bold ring-2 ring-[#F6F7F9] flex items-center justify-center group-hover:bg-emerald-500 transition-colors">
+              ✎
             </span>
-            <span aria-hidden="true"> · </span>
-            {totalUnread > 0 ? (
-              <span className="font-semibold text-red-600">
-                {totalUnread}{' '}
-                {totalUnread === 1 ? 'messaggio non letto' : 'messaggi non letti'}
+          </button>
+
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-500 truncate">
+              <button
+                type="button"
+                onClick={onOpenProfile}
+                className="hover:text-slate-900 underline decoration-slate-300 underline-offset-2 cursor-pointer"
+              >
+                Ciao, {firstName}
+              </button>
+              {userStatusText && (
+                <>
+                  <span className="text-slate-300 mx-1.5" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-slate-600 font-medium">{userStatusText}</span>
+                </>
+              )}
+              <span className="text-slate-300 mx-1.5 hidden sm:inline" aria-hidden="true">
+                •
               </span>
-            ) : (
-              <span>Tutto aggiornato</span>
-            )}
-          </p>
+              <span className="text-emerald-700 font-medium hidden sm:inline">
+                Good times together, fair splits forever.
+              </span>
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight font-display mt-0.5 text-balance">
+              I tuoi spazi condivisi
+            </h1>
+            <p className="text-sm text-slate-500 mt-1 tabular-nums">
+              <span>
+                {spaces.length} {spaces.length === 1 ? 'gruppo attivo' : 'gruppi attivi'}
+              </span>
+              <span aria-hidden="true"> · </span>
+              {totalUnread > 0 ? (
+                <span className="font-semibold text-red-600">
+                  {totalUnread}{' '}
+                  {totalUnread === 1 ? 'messaggio non letto' : 'messaggi non letti'}
+                </span>
+              ) : (
+                <span>Tutto aggiornato</span>
+              )}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">

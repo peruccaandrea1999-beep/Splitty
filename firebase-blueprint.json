@@ -24,7 +24,11 @@
         },
         "photoURL": {
           "type": "string",
-          "maxLength": 500
+          "maxLength": 8000
+        },
+        "statusText": {
+          "type": "string",
+          "maxLength": 80
         },
         "activeSpaceId": {
           "type": "string",
@@ -616,7 +620,9 @@
             "added",
             "checked",
             "unchecked",
-            "joined"
+            "joined",
+            "removed",
+            "role_changed"
           ]
         },
         "title": {

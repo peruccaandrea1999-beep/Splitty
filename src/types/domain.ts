@@ -7,8 +7,9 @@ export const VALIDATION_LIMITS = {
   INVITE_CODE_LEN: 6,
   INVITE_CODE_REGEX: /^[A-Z0-9]{6}$/,
   DISPLAY_NAME_MAX: 80,
+  STATUS_TEXT_MAX: 80,
   EMAIL_MAX: 160,
-  PHOTO_URL_MAX: 500,
+  PHOTO_URL_MAX: 8000,
   SPACE_NAME_MAX: 60,
   MAX_MEMBERS: 12,
   MAX_AMOUNT_CENTS: 100_000_000,
@@ -45,6 +46,7 @@ export interface UserProfile {
   displayName: string;
   email: string;
   photoURL: string;
+  statusText?: string;
   activeSpaceId: string;
   spaceLastSeenMs?: Record<string, number>;
   createdAt: Timestamp;
@@ -61,7 +63,9 @@ export type SpaceActivityAction =
   | 'added'
   | 'checked'
   | 'unchecked'
-  | 'joined';
+  | 'joined'
+  | 'removed'
+  | 'role_changed';
 
 export interface SpaceActivity {
   id: string;
@@ -76,11 +80,31 @@ export interface SpaceActivity {
   createdAt: Timestamp;
 }
 
+export type SpaceMemberRole = 'admin' | 'member';
+export type SpaceAccessLevel = 'founder' | 'admin' | 'member';
+
 export interface SpaceMember {
   displayName: string;
   photoURL: string;
+  statusText?: string;
+  role?: SpaceMemberRole;
   sharePercent: number;
   joinedAtMs: number;
+}
+
+export function getSpaceMemberRole(space: Space, uid: string): SpaceMemberRole {
+  if (space.ownerId === uid) return 'admin';
+  return space.members[uid]?.role === 'admin' ? 'admin' : 'member';
+}
+
+export function getSpaceAccessLevel(space: Space, uid: string): SpaceAccessLevel {
+  if (space.ownerId === uid) return 'founder';
+  return space.members[uid]?.role === 'admin' ? 'admin' : 'member';
+}
+
+export function isSpaceAdmin(space: Space, uid: string): boolean {
+  if (!space.memberIds.includes(uid)) return false;
+  return getSpaceMemberRole(space, uid) === 'admin';
 }
 
 export interface Space {

@@ -242,15 +242,14 @@ export function DashboardView({
     }
   };
 
-  const handleShareDebtReportWhatsApp = () => {
-    const text = buildDebtReportText({
-      spaceName: space.name,
-      members: space.members,
-      transfers,
-      ledger: allTimeLedger,
-    });
-    window.location.href = `https://wa.me/?text=${encodeURIComponent(text)}`;
-  };
+  const debtReportText = buildDebtReportText({
+    spaceName: space.name,
+    members: space.members,
+    transfers,
+    ledger: allTimeLedger,
+  });
+
+  const debtReportWhatsAppUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(debtReportText)}`;
 
   const handleConfirmRule = async (rule: RecurringExpenseRule) => {
     setRuleError('');
@@ -463,14 +462,18 @@ export function DashboardView({
                   </>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={handleShareDebtReportWhatsApp}
+              <a
+                href={debtReportWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  navigator.clipboard?.writeText(debtReportText).catch(() => {});
+                }}
                 className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <MessageCircle className="w-3.5 h-3.5" />
                 <span>WhatsApp</span>
-              </button>
+              </a>
             </div>
           )}
         </section>

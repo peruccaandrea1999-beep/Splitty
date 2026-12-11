@@ -1,4 +1,4 @@
-import type { User } from 'firebase/auth';
+import { updateProfile, type User } from 'firebase/auth';
 import {
   arrayUnion,
   collection,
@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  isSpaceAdmin,
   type Expense,
   type ExpenseCategory,
   type RecurringExpenseRule,
@@ -26,6 +27,7 @@ import {
   type SpaceActivityKind,
   type SpaceKind,
   type SpaceMember,
+  type SpaceMemberRole,
   type SplitMode,
   type UserProfile,
   VALIDATION_LIMITS,
@@ -64,19 +66,20 @@ export async function ensureUserProfile(user: User): Promise<UserProfile | null>
   const userRef = doc(db, 'users', user.uid);
   try {
     const snap = await getDoc(userRef);
-    const displayName = clampText(
+    const fallbackName = clampText(
       user.displayName || user.email?.split('@')[0] || 'Utente',
       VALIDATION_LIMITS.DISPLAY_NAME_MAX,
     );
-    const photoURL = clampText(user.photoURL || '', VALIDATION_LIMITS.PHOTO_URL_MAX);
+    const fallbackPhoto = clampText(user.photoURL || '', VALIDATION_LIMITS.PHOTO_URL_MAX);
     const email = clampText(user.email || `${user.uid}@local.user`, VALIDATION_LIMITS.EMAIL_MAX);
 
     if (!snap.exists()) {
       const payload = {
         uid: user.uid,
-        displayName,
+        displayName: fallbackName,
         email,
-        photoURL,
+        photoURL: fallbackPhoto,
+        statusText: 'Disponibile',
         activeSpaceId: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -87,16 +90,75 @@ export async function ensureUserProfile(user: User): Promise<UserProfile | null>
     }
 
     const existing = snap.data() as UserProfile;
-    if (existing.displayName !== displayName || existing.photoURL !== photoURL) {
+    // Non sovrascrivere nome o avatar personalizzati su Splitty con i dati Google Auth
+    if (!existing.displayName) {
       await updateDoc(userRef, {
-        displayName,
-        photoURL,
+        displayName: fallbackName,
         updatedAt: serverTimestamp(),
       });
     }
     return existing;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, userPath);
+  }
+}
+
+export async function updateUserProfileAndSyncSpaces(params: {
+  uid: string;
+  displayName: string;
+  photoURL: string;
+  statusText: string;
+  spaces: Space[];
+  authUser?: User | null;
+}): Promise<void> {
+  const { uid, displayName, photoURL, statusText, spaces, authUser } = params;
+  const cleanName = clampText(displayName, VALIDATION_LIMITS.DISPLAY_NAME_MAX);
+  if (!cleanName) {
+    throw new Error('Inserisci un nome visualizzato valido.');
+  }
+  const cleanStatus = clampText(statusText, VALIDATION_LIMITS.STATUS_TEXT_MAX);
+  const cleanPhoto = photoURL.trim();
+  if (cleanPhoto.length > VALIDATION_LIMITS.PHOTO_URL_MAX) {
+    throw new Error("L'immagine supera il limite consentito. Scegli una foto più leggera.");
+  }
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'users', uid), {
+      displayName: cleanName,
+      photoURL: cleanPhoto,
+      statusText: cleanStatus,
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const sp of spaces) {
+      const currentEntry = sp.members[uid];
+      if (!sp.memberIds.includes(uid) || !currentEntry) continue;
+      batch.update(doc(db, 'spaces', sp.id), {
+        [`members.${uid}`]: {
+          displayName: cleanName,
+          photoURL: cleanPhoto,
+          statusText: cleanStatus,
+          ...(currentEntry.role ? { role: currentEntry.role } : {}),
+          sharePercent: currentEntry.sharePercent,
+          joinedAtMs: currentEntry.joinedAtMs,
+        },
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+
+    if (authUser) {
+      const authPhotoAllowed =
+        cleanPhoto === '' || (cleanPhoto.startsWith('http') && cleanPhoto.length <= 500);
+      await updateProfile(authUser, {
+        displayName: cleanName,
+        ...(authPhotoAllowed ? { photoURL: cleanPhoto || null } : {}),
+      }).catch(() => {});
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
   }
 }
 
@@ -209,15 +271,27 @@ export async function createSpace(params: {
     0,
     Math.min(VALIDATION_LIMITS.MAX_AMOUNT_CENTS, Math.round(monthlyBudgetCents)),
   );
+  const userSnap = await getDoc(doc(db, 'users', user.uid)).catch(() => null);
+  const storedProfile = userSnap?.exists() ? (userSnap.data() as UserProfile) : null;
+
   const displayName = clampText(
-    user.displayName || user.email?.split('@')[0] || 'Utente',
+    storedProfile?.displayName || user.displayName || user.email?.split('@')[0] || 'Utente',
     VALIDATION_LIMITS.DISPLAY_NAME_MAX,
   );
-  const photoURL = clampText(user.photoURL || '', VALIDATION_LIMITS.PHOTO_URL_MAX);
+  const photoURL = clampText(
+    storedProfile?.photoURL ?? user.photoURL ?? '',
+    VALIDATION_LIMITS.PHOTO_URL_MAX,
+  );
+  const statusText = clampText(
+    storedProfile?.statusText || 'Disponibile',
+    VALIDATION_LIMITS.STATUS_TEXT_MAX,
+  );
 
   const memberEntry: SpaceMember = {
     displayName,
     photoURL,
+    statusText,
+    role: 'admin',
     sharePercent: 50,
     joinedAtMs: Date.now(),
   };
@@ -301,15 +375,27 @@ export async function joinSpaceByCode(params: {
     }
   }
 
+  const userSnap = await getDoc(doc(db, 'users', user.uid)).catch(() => null);
+  const storedProfile = userSnap?.exists() ? (userSnap.data() as UserProfile) : null;
+
   const displayName = clampText(
-    user.displayName || user.email?.split('@')[0] || 'Utente',
+    storedProfile?.displayName || user.displayName || user.email?.split('@')[0] || 'Utente',
     VALIDATION_LIMITS.DISPLAY_NAME_MAX,
   );
-  const photoURL = clampText(user.photoURL || '', VALIDATION_LIMITS.PHOTO_URL_MAX);
+  const photoURL = clampText(
+    storedProfile?.photoURL ?? user.photoURL ?? '',
+    VALIDATION_LIMITS.PHOTO_URL_MAX,
+  );
+  const statusText = clampText(
+    storedProfile?.statusText || 'Disponibile',
+    VALIDATION_LIMITS.STATUS_TEXT_MAX,
+  );
 
   const memberEntry: SpaceMember = {
     displayName,
     photoURL,
+    statusText,
+    role: 'member',
     sharePercent: 50,
     joinedAtMs: Date.now(),
   };
@@ -369,6 +455,8 @@ export async function updateSpaceSettings(params: {
     sanitizedMembers[uid] = {
       displayName: clampText(entry.displayName || 'Membro', VALIDATION_LIMITS.DISPLAY_NAME_MAX),
       photoURL: clampText(entry.photoURL || '', VALIDATION_LIMITS.PHOTO_URL_MAX),
+      statusText: clampText(entry.statusText || '', VALIDATION_LIMITS.STATUS_TEXT_MAX),
+      ...(entry.role ? { role: entry.role } : {}),
       sharePercent: Math.max(0, Math.min(100, Math.round(entry.sharePercent * 100) / 100)),
       joinedAtMs: entry.joinedAtMs > 0 ? Math.round(entry.joinedAtMs) : Date.now(),
     };
@@ -424,6 +512,116 @@ export async function leaveSpace(params: { space: Space; uid: string }): Promise
       activeSpaceId: '',
       updatedAt: serverTimestamp(),
     });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `spaces/${space.id}`);
+  }
+}
+
+export async function updateSpaceMemberRole(params: {
+  space: Space;
+  actorUid: string;
+  targetUid: string;
+  nextRole: SpaceMemberRole;
+}): Promise<void> {
+  const { space, actorUid, targetUid, nextRole } = params;
+  if (!isSpaceAdmin(space, actorUid)) {
+    throw new Error('Solo un Admin può modificare i ruoli dei partecipanti.');
+  }
+  if (targetUid === space.ownerId) {
+    throw new Error('Chi ha creato lo spazio rimane sempre Admin.');
+  }
+  const targetMember = space.members[targetUid];
+  if (!space.memberIds.includes(targetUid) || !targetMember) {
+    throw new Error('Partecipante non trovato in questo spazio.');
+  }
+
+  const nextMembers: Record<string, SpaceMember> = {};
+  for (const [uid, entry] of Object.entries(space.members)) {
+    nextMembers[uid] = {
+      displayName: clampText(entry.displayName || 'Membro', VALIDATION_LIMITS.DISPLAY_NAME_MAX),
+      photoURL: clampText(entry.photoURL || '', VALIDATION_LIMITS.PHOTO_URL_MAX),
+      statusText: clampText(entry.statusText || '', VALIDATION_LIMITS.STATUS_TEXT_MAX),
+      role: uid === space.ownerId ? 'admin' : uid === targetUid ? nextRole : entry.role || 'member',
+      sharePercent: Math.max(0, Math.min(100, Math.round(entry.sharePercent * 100) / 100)),
+      joinedAtMs: entry.joinedAtMs > 0 ? Math.round(entry.joinedAtMs) : Date.now(),
+    };
+  }
+
+  const actorName = space.members[actorUid]?.displayName || 'Admin';
+  const targetName = targetMember.displayName || 'Membro';
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'spaces', space.id), {
+      members: nextMembers,
+      updatedAt: serverTimestamp(),
+    });
+    const activity = buildActivityPayload({
+      spaceId: space.id,
+      kind: 'member',
+      action: 'role_changed',
+      title:
+        nextRole === 'admin'
+          ? `${targetName} è stato nominato Admin`
+          : `${targetName} è ora Membro`,
+      actorUid,
+      actorName,
+    });
+    batch.set(doc(db, 'spaces', space.id, 'activities', activity.id), activity);
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `spaces/${space.id}`);
+  }
+}
+
+export async function removeSpaceMember(params: {
+  space: Space;
+  actorUid: string;
+  targetUid: string;
+}): Promise<void> {
+  const { space, actorUid, targetUid } = params;
+  if (!isSpaceAdmin(space, actorUid)) {
+    throw new Error('Solo un Admin può rimuovere un partecipante.');
+  }
+  if (targetUid === space.ownerId) {
+    throw new Error('Il creatore dello spazio non può essere rimosso.');
+  }
+  if (targetUid === actorUid) {
+    throw new Error('Per uscire dallo spazio usa "Esci da questo spazio".');
+  }
+  const targetMember = space.members[targetUid];
+  if (!space.memberIds.includes(targetUid) || !targetMember) {
+    throw new Error('Partecipante già rimosso.');
+  }
+
+  const nextMemberIds = space.memberIds.filter((id) => id !== targetUid);
+  const nextMembers: Record<string, SpaceMember> = {};
+  for (const [key, val] of Object.entries(space.members)) {
+    if (key !== targetUid) {
+      nextMembers[key] = val;
+    }
+  }
+
+  const actorName = space.members[actorUid]?.displayName || 'Admin';
+  const targetName = targetMember.displayName || 'Membro';
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'spaces', space.id), {
+      memberIds: nextMemberIds,
+      members: nextMembers,
+      updatedAt: serverTimestamp(),
+    });
+    const activity = buildActivityPayload({
+      spaceId: space.id,
+      kind: 'member',
+      action: 'removed',
+      title: `${targetName} è stato rimosso dallo spazio`,
+      actorUid,
+      actorName,
+    });
+    batch.set(doc(db, 'spaces', space.id, 'activities', activity.id), activity);
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `spaces/${space.id}`);

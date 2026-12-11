@@ -62,7 +62,8 @@ service cloud.firestore {
     function isValidSpaceActivityAction(a) {
       return a in [
         'created', 'updated', 'deleted', 'settled',
-        'added', 'checked', 'unchecked', 'joined'
+        'added', 'checked', 'unchecked', 'joined',
+        'removed', 'role_changed'
       ];
     }
 
@@ -73,13 +74,25 @@ service cloud.firestore {
         && (request.auth.uid in get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberIds);
     }
 
+    function isSpaceAdminData(spaceData) {
+      return (request.auth.uid in spaceData.memberIds)
+        && (
+          spaceData.ownerId == request.auth.uid
+          || (
+            (request.auth.uid in spaceData.members)
+            && ('role' in spaceData.members[request.auth.uid])
+            && spaceData.members[request.auth.uid].role == 'admin'
+          )
+        );
+    }
+
     // --- Validation Blueprints ---
     function isValidUser(data) {
       return data.keys().hasAll([
           'uid', 'displayName', 'email', 'photoURL', 'activeSpaceId', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'email', 'photoURL', 'activeSpaceId', 'spaceLastSeenMs', 'createdAt', 'updatedAt'
+          'uid', 'displayName', 'email', 'photoURL', 'statusText', 'activeSpaceId', 'spaceLastSeenMs', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.displayName is string
@@ -89,7 +102,8 @@ service cloud.firestore {
         && data.email.size() >= 3
         && data.email.size() <= 160
         && data.photoURL is string
-        && data.photoURL.size() <= 500
+        && data.photoURL.size() <= 8000
+        && (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 80))
         && data.activeSpaceId is string
         && data.activeSpaceId.size() <= 128
         && (data.activeSpaceId == '' || isValidId(data.activeSpaceId))
@@ -134,12 +148,14 @@ service cloud.firestore {
     function isValidMemberEntry(entry) {
       return entry is map
         && entry.keys().hasAll(['displayName', 'photoURL', 'sharePercent', 'joinedAtMs'])
-        && entry.keys().hasOnly(['displayName', 'photoURL', 'sharePercent', 'joinedAtMs'])
+        && entry.keys().hasOnly(['displayName', 'photoURL', 'statusText', 'role', 'sharePercent', 'joinedAtMs'])
         && entry.displayName is string
         && entry.displayName.size() >= 1
         && entry.displayName.size() <= 80
         && entry.photoURL is string
-        && entry.photoURL.size() <= 500
+        && entry.photoURL.size() <= 8000
+        && (!('statusText' in entry) || (entry.statusText is string && entry.statusText.size() <= 80))
+        && (!('role' in entry) || entry.role in ['admin', 'member'])
         && (entry.sharePercent is int || entry.sharePercent is float)
         && entry.sharePercent >= 0
         && entry.sharePercent <= 100
@@ -363,7 +379,7 @@ service cloud.firestore {
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'activeSpaceId', 'spaceLastSeenMs', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'statusText', 'activeSpaceId', 'spaceLastSeenMs', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -383,6 +399,7 @@ service cloud.firestore {
         && (request.auth.uid in incoming().memberIds)
         && incoming().members.keys().hasOnly([request.auth.uid])
         && isValidMemberEntry(incoming().members[request.auth.uid])
+        && (!('role' in incoming().members[request.auth.uid]) || incoming().members[request.auth.uid].role == 'admin')
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && existsAfter(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode));
@@ -396,7 +413,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Join via valid invite code (adds only self)
+          // Action 1: Join via valid invite code (adds only self as regular member)
           (
             !(request.auth.uid in existing().memberIds)
             && (request.auth.uid in incoming().memberIds)
@@ -406,15 +423,18 @@ service cloud.firestore {
             && incoming().members.keys().hasAll(existing().members.keys())
             && incoming().members.diff(existing().members).affectedKeys().hasOnly([request.auth.uid])
             && isValidMemberEntry(incoming().members[request.auth.uid])
+            && (!('role' in incoming().members[request.auth.uid]) || incoming().members[request.auth.uid].role == 'member')
             && exists(/databases/$(database)/documents/inviteCodes/$(existing().inviteCode))
           )
-          // Action 2: Current member updates space name, kind, budget, or split percentages
+          // Action 2: Space Admin updates space settings, split percentages, or member roles
           || (
-            (request.auth.uid in existing().memberIds)
+            isSpaceAdminData(existing())
             && incoming().memberIds == existing().memberIds
             && incoming().members.keys().hasAll(existing().members.keys())
             && incoming().members.keys().hasOnly(existing().members.keys())
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'monthlyBudgetCents', 'members', 'updatedAt'])
+            && (existing().ownerId in incoming().members)
+            && (!('role' in incoming().members[existing().ownerId]) || incoming().members[existing().ownerId].role == 'admin')
           )
           // Action 3: Non-owner leaves space (removes only self)
           || (
@@ -425,6 +445,38 @@ service cloud.firestore {
             && existing().memberIds.hasAll(incoming().memberIds)
             && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'members', 'updatedAt'])
             && existing().members.diff(incoming().members).affectedKeys().hasOnly([request.auth.uid])
+          )
+          // Action 4: Current member updates only their own display name, avatar, or status (role immutable)
+          || (
+            (request.auth.uid in existing().memberIds)
+            && incoming().memberIds == existing().memberIds
+            && incoming().members.keys().hasAll(existing().members.keys())
+            && incoming().members.keys().hasOnly(existing().members.keys())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['members', 'updatedAt'])
+            && incoming().members.diff(existing().members).affectedKeys().hasOnly([request.auth.uid])
+            && isValidMemberEntry(incoming().members[request.auth.uid])
+            && incoming().members[request.auth.uid].sharePercent == existing().members[request.auth.uid].sharePercent
+            && incoming().members[request.auth.uid].joinedAtMs == existing().members[request.auth.uid].joinedAtMs
+            && (
+              (!('role' in incoming().members[request.auth.uid]) && !('role' in existing().members[request.auth.uid]))
+              || (
+                ('role' in incoming().members[request.auth.uid])
+                && ('role' in existing().members[request.auth.uid])
+                && incoming().members[request.auth.uid].role == existing().members[request.auth.uid].role
+              )
+            )
+          )
+          // Action 5: Space Admin removes another non-owner member from the space
+          || (
+            isSpaceAdminData(existing())
+            && incoming().memberIds.size() == existing().memberIds.size() - 1
+            && existing().memberIds.hasAll(incoming().memberIds)
+            && (existing().ownerId in incoming().memberIds)
+            && (request.auth.uid in incoming().memberIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'members', 'updatedAt'])
+            && existing().members.keys().hasAll(incoming().members.keys())
+            && incoming().members.keys().size() == existing().members.keys().size() - 1
+            && existing().members.diff(incoming().members).affectedKeys().size() == 1
           )
         );
       allow delete: if isVerified()

@@ -184,7 +184,14 @@ export function AuthScreen({ unverifiedUser, onVerificationComplete }: AuthScree
       <div className="lg:w-1/2 bg-slate-900 text-white px-6 py-10 lg:p-16 flex flex-col justify-between">
         <div className="flex items-center gap-3">
           <SplittyLogo size="md" className="ring-1 ring-white/15 rounded-[14px]" />
-          <span className="text-xl font-bold tracking-tight font-display">Splitty</span>
+          <div>
+            <span className="block text-xl font-bold tracking-tight font-display leading-none">
+              Splitty
+            </span>
+            <span className="block text-xs font-medium text-emerald-300 mt-1">
+              Good times together, fair splits forever.
+            </span>
+          </div>
         </div>
 
         <div className="my-10 lg:my-0 max-w-lg">

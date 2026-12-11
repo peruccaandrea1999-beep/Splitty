@@ -23,6 +23,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { Avatar } from './components/Avatar';
 import { DashboardView } from './components/DashboardView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ProfileModal } from './components/ProfileModal';
 import { QuickExpenseModal } from './components/QuickExpenseModal';
 import { ShoppingListView } from './components/ShoppingListView';
 import { SpaceOnboarding } from './components/SpaceOnboarding';
@@ -86,6 +87,7 @@ function CassaComuneApp() {
   const [shoppingBundles, setShoppingBundles] = useState<ShoppingBundle[]>([]);
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [showNewSpaceModal, setShowNewSpaceModal] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   // Quick Expense Modal state
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
@@ -538,10 +540,13 @@ function CassaComuneApp() {
   // Loading gate
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
+      <div className="min-h-screen bg-[#F6F7F9] flex items-center justify-center px-4">
+        <div className="flex flex-col items-center gap-2.5 text-center">
           <SplittyLogo size="lg" />
-          <p className="text-sm font-medium text-slate-500">Caricamento Splitty...</p>
+          <p className="text-sm font-semibold text-slate-700">Caricamento Splitty...</p>
+          <p className="text-xs font-medium text-slate-500">
+            Good times together, fair splits forever.
+          </p>
         </div>
       </div>
     );
@@ -589,7 +594,7 @@ function CassaComuneApp() {
 
   const pendingShoppingCount = shoppingItems.filter((i) => !i.checked).length;
   const userDisplayName = userProfile?.displayName || user.displayName || 'Utente';
-  const userPhotoUrl = userProfile?.photoURL || user.photoURL || '';
+  const userPhotoUrl = userProfile ? userProfile.photoURL : user.photoURL || '';
 
   return (
     <div className={`min-h-screen bg-[#F6F7F9] ${activeSpace ? 'pb-24 lg:pb-10' : 'pb-12'}`}>
@@ -622,10 +627,13 @@ function CassaComuneApp() {
                 </span>
               </>
             ) : (
-              <span className="inline-flex items-center gap-2 whitespace-nowrap shrink-0">
+              <span className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0">
                 <SplittyLogo size="sm" />
                 <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 font-display">
                   Splitty
+                </span>
+                <span className="hidden md:inline-block text-xs font-medium text-slate-400 border-l border-slate-200 pl-2.5">
+                  Good times together, fair splits forever.
                 </span>
               </span>
             )}
@@ -693,7 +701,18 @@ function CassaComuneApp() {
                 <span>Nuovo spazio</span>
               </button>
             )}
-            <Avatar name={userDisplayName} photoURL={userPhotoUrl} size="sm" />
+            <button
+              type="button"
+              onClick={() => setProfileModalOpen(true)}
+              title="Modifica profilo e foto"
+              aria-label="Modifica profilo"
+              className="min-h-[40px] pl-1 pr-2 rounded-full hover:bg-slate-100 flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Avatar name={userDisplayName} photoURL={userPhotoUrl} size="sm" />
+              <span className="hidden sm:inline text-xs font-semibold text-slate-700 max-w-[100px] truncate">
+                {userDisplayName.split(' ')[0]}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => signOut(auth)}
@@ -715,9 +734,12 @@ function CassaComuneApp() {
             activitiesBySpace={activitiesBySpace}
             currentUid={user.uid}
             userDisplayName={userDisplayName}
+            userPhotoUrl={userPhotoUrl}
+            userStatusText={userProfile?.statusText}
             spaceLastSeenMs={userProfile?.spaceLastSeenMs}
             onSelectSpace={handleSelectSpace}
             onOpenNewSpace={() => setShowNewSpaceModal(true)}
+            onOpenProfile={() => setProfileModalOpen(true)}
             onMarkAllRead={handleMarkAllRead}
           />
         ) : (
@@ -816,6 +838,7 @@ function CassaComuneApp() {
                 unreadCountsBySpace={unreadCountsBySpace}
                 onSelectSpace={handleSelectSpace}
                 onOpenNewSpace={() => setShowNewSpaceModal(true)}
+                onOpenProfile={() => setProfileModalOpen(true)}
               />
             )}
           </div>
@@ -932,6 +955,14 @@ function CassaComuneApp() {
           }}
         />
       )}
+      {/* WhatsApp-style User Profile Modal */}
+      <ProfileModal
+        isOpen={profileModalOpen}
+        user={user}
+        userProfile={userProfile}
+        spaces={spaces}
+        onClose={() => setProfileModalOpen(false)}
+      />
     </div>
   );
 }
