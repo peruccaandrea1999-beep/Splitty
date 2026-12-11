@@ -1,0 +1,102 @@
+/**
+ * Security Rule Verification Scenarios (Dirty Dozen)
+ * Run with @firebase/rules-unit-testing against the Firebase Emulator Suite.
+ */
+
+export const DIRTY_DOZEN_SECURITY_CASES = [
+  {
+    id: 1,
+    name: 'Unverified Email Spoof',
+    path: '/spaces/space_1',
+    operation: 'create',
+    auth: { uid: 'u1', token: { email: 'u1@example.com', email_verified: false } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Cross-User PII Read',
+    path: '/users/userA',
+    operation: 'get',
+    auth: { uid: 'userB', token: { email_verified: true } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Ghost Field Shadow Write',
+    path: '/spaces/space_1/expenses/exp_1',
+    operation: 'create',
+    payload: { isAdminApproved: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Invite Code Enumeration',
+    path: '/inviteCodes',
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Non-Member Space Read',
+    path: '/spaces/space_1',
+    operation: 'get',
+    auth: { uid: 'outsider', token: { email_verified: true } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Non-Member Expense Injection',
+    path: '/spaces/space_1/expenses/exp_99',
+    operation: 'create',
+    auth: { uid: 'outsider', token: { email_verified: true } },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Unauthorized Owner Hijack',
+    path: '/spaces/space_1',
+    operation: 'update',
+    payloadPatch: { ownerId: 'userB' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Silent Member Injection',
+    path: '/spaces/space_1',
+    operation: 'update',
+    auth: { uid: 'userC', token: { email_verified: true } },
+    payloadPatch: { memberIds: ['userA', 'userC', 'userD'] },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'ID Poisoning',
+    path: `/spaces/space_1/expenses/${'x'.repeat(200)}`,
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Negative Amount Poisoning',
+    path: '/spaces/space_1/expenses/exp_neg',
+    operation: 'create',
+    payloadPatch: { amountCents: -500 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Backdated Client Timestamp Forgery',
+    path: '/spaces/space_1/expenses/exp_time',
+    operation: 'create',
+    payloadPatch: { createdAt: new Date('2020-01-01T00:00:00Z') },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Payer Spoofing Outside Space',
+    path: '/spaces/space_1/expenses/exp_payer',
+    operation: 'create',
+    payloadPatch: { paidBy: 'outsider_uid' },
+    expected: 'PERMISSION_DENIED',
+  },
+] as const;

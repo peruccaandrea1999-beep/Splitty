@@ -1,0 +1,8 @@
+{
+  "name": "CassaComune — Spese Condivise",
+  "description": "Gestisci in tempo reale spese condivise, budget mensile, lista della spesa e saldi per coppie, coinquilini, famiglie e vacanze tra amici.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

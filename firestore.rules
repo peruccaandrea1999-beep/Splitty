@@ -1,0 +1,616 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidInviteCode(code) {
+      return code is string
+        && code.size() == 6
+        && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidSpaceKind(kind) {
+      return kind in ['couple', 'home', 'trip', 'adventure'];
+    }
+
+    function isValidExpenseCategory(cat) {
+      return cat in ['groceries', 'home', 'bills', 'dining', 'transport', 'travel', 'other', 'settlement'];
+    }
+
+    function isValidSplitMode(mode) {
+      return mode in ['equal', 'proportional', 'full_other', 'custom', 'settlement'];
+    }
+
+    function isValidShoppingItemType(t) {
+      return t in [
+        'dairy', 'cheese', 'deli', 'fish', 'eggs', 'bakery',
+        'pasta', 'fruit', 'veg', 'drinks', 'snacks', 'home_care', 'other'
+      ];
+    }
+
+    function isValidSpaceActivityKind(k) {
+      return k in ['expense', 'shopping', 'member', 'settings'];
+    }
+
+    function isValidSpaceActivityAction(a) {
+      return a in [
+        'created', 'updated', 'deleted', 'settled',
+        'added', 'checked', 'unchecked', 'joined'
+      ];
+    }
+
+    function isSpaceMember(spaceId) {
+      return isSignedIn()
+        && isValidId(spaceId)
+        && exists(/databases/$(database)/documents/spaces/$(spaceId))
+        && (request.auth.uid in get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberIds);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'photoURL', 'activeSpaceId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'photoURL', 'activeSpaceId', 'spaceLastSeenMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.activeSpaceId is string
+        && data.activeSpaceId.size() <= 128
+        && (data.activeSpaceId == '' || isValidId(data.activeSpaceId))
+        && (!('spaceLastSeenMs' in data) || (data.spaceLastSeenMs is map && data.spaceLastSeenMs.size() <= 50))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpace(data) {
+      return data.keys().hasAll([
+          'id', 'name', 'kind', 'inviteCode', 'ownerId', 'createdBy',
+          'monthlyBudgetCents', 'currency', 'memberIds', 'members', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name', 'kind', 'inviteCode', 'ownerId', 'createdBy',
+          'monthlyBudgetCents', 'currency', 'memberIds', 'members', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && isValidSpaceKind(data.kind)
+        && isValidInviteCode(data.inviteCode)
+        && isValidId(data.ownerId)
+        && isValidId(data.createdBy)
+        && data.monthlyBudgetCents is int
+        && data.monthlyBudgetCents >= 0
+        && data.monthlyBudgetCents <= 100000000
+        && data.currency == 'EUR'
+        && data.memberIds is list
+        && data.memberIds.size() >= 1
+        && data.memberIds.size() <= 12
+        && data.memberIds[0] is string
+        && data.memberIds[0].size() <= 128
+        && data.members is map
+        && data.members.size() >= 1
+        && data.members.size() <= 12
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['displayName', 'photoURL', 'sharePercent', 'joinedAtMs'])
+        && entry.keys().hasOnly(['displayName', 'photoURL', 'sharePercent', 'joinedAtMs'])
+        && entry.displayName is string
+        && entry.displayName.size() >= 1
+        && entry.displayName.size() <= 80
+        && entry.photoURL is string
+        && entry.photoURL.size() <= 500
+        && (entry.sharePercent is int || entry.sharePercent is float)
+        && entry.sharePercent >= 0
+        && entry.sharePercent <= 100
+        && entry.joinedAtMs is int
+        && entry.joinedAtMs > 0;
+    }
+
+    function isValidInviteCodeDoc(data) {
+      return data.keys().hasAll(['code', 'spaceId', 'spaceName', 'spaceKind', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['code', 'spaceId', 'spaceName', 'spaceKind', 'createdBy', 'createdAt'])
+        && isValidInviteCode(data.code)
+        && isValidId(data.spaceId)
+        && data.spaceName is string
+        && data.spaceName.size() >= 1
+        && data.spaceName.size() <= 60
+        && isValidSpaceKind(data.spaceKind)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'title', 'amountCents', 'category', 'paidBy',
+          'splitMode', 'participantIds', 'sharesCents', 'isRecurring',
+          'expenseDate', 'monthKey', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'title', 'amountCents', 'category', 'paidBy',
+          'splitMode', 'participantIds', 'sharesCents', 'isRecurring',
+          'expenseDate', 'monthKey', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.spaceId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents <= 100000000
+        && isValidExpenseCategory(data.category)
+        && isValidId(data.paidBy)
+        && isValidSplitMode(data.splitMode)
+        && data.participantIds is list
+        && data.participantIds.size() >= 1
+        && data.participantIds.size() <= 12
+        && data.participantIds[0] is string
+        && data.participantIds[0].size() <= 128
+        && data.sharesCents is map
+        && data.sharesCents.size() >= 1
+        && data.sharesCents.size() <= 12
+        && data.isRecurring is bool
+        && data.expenseDate is string
+        && data.expenseDate.size() == 10
+        && data.expenseDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.monthKey is string
+        && data.monthKey.size() == 7
+        && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.notes is string
+        && data.notes.size() <= 240
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShoppingItem(data) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'name', 'quantity', 'checked', 'addedBy', 'checkedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'name', 'quantity', 'checked', 'addedBy', 'checkedBy',
+          'priceCents', 'itemType', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.spaceId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.quantity is string
+        && data.quantity.size() <= 30
+        && data.checked is bool
+        && isValidId(data.addedBy)
+        && data.checkedBy is string
+        && data.checkedBy.size() <= 128
+        && (data.checkedBy == '' || isValidId(data.checkedBy))
+        && (!('priceCents' in data) || (data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 10000000))
+        && (!('itemType' in data) || isValidShoppingItemType(data.itemType))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShoppingPreset(data) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'name', 'quantity', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'name', 'quantity', 'priceCents', 'itemType', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.spaceId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.quantity is string
+        && data.quantity.size() <= 30
+        && (!('priceCents' in data) || (data.priceCents is int && data.priceCents >= 0 && data.priceCents <= 10000000))
+        && (!('itemType' in data) || isValidShoppingItemType(data.itemType))
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidShoppingBundle(data) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'name', 'items', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'name', 'items', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.spaceId)
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 60
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 30
+        && data.items[0] is map
+        && data.items[0].keys().hasAll(['name', 'quantity', 'priceCents', 'itemType'])
+        && data.items[0].keys().hasOnly(['name', 'quantity', 'priceCents', 'itemType'])
+        && data.items[0].name is string
+        && data.items[0].name.size() >= 1
+        && data.items[0].name.size() <= 80
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecurringRule(data) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'title', 'amountCents', 'category', 'paidBy',
+          'splitMode', 'participantIds', 'mode', 'frequency', 'nextDueDate',
+          'lastRunDate', 'active', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'title', 'amountCents', 'category', 'paidBy',
+          'splitMode', 'participantIds', 'mode', 'frequency', 'nextDueDate',
+          'lastRunDate', 'active', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.spaceId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 100
+        && data.amountCents is int
+        && data.amountCents > 0
+        && data.amountCents <= 100000000
+        && data.category in ['groceries', 'home', 'bills', 'dining', 'transport', 'travel', 'other']
+        && isValidId(data.paidBy)
+        && data.splitMode in ['equal', 'proportional', 'full_other']
+        && data.participantIds is list
+        && data.participantIds.size() >= 1
+        && data.participantIds.size() <= 12
+        && data.participantIds[0] is string
+        && data.participantIds[0].size() <= 128
+        && data.mode in ['auto', 'semi_auto']
+        && data.frequency in ['monthly', 'weekly']
+        && data.nextDueDate is string
+        && data.nextDueDate.size() == 10
+        && data.nextDueDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.lastRunDate is string
+        && (data.lastRunDate == '' || (data.lastRunDate.size() == 10 && data.lastRunDate.matches('^\\d{4}-\\d{2}-\\d{2}$')))
+        && data.active is bool
+        && data.notes is string
+        && data.notes.size() <= 240
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSpaceActivity(data) {
+      return data.keys().hasAll([
+          'id', 'spaceId', 'kind', 'action', 'title', 'actorUid', 'actorName', 'createdAtMs', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'spaceId', 'kind', 'action', 'title', 'amountCents', 'actorUid', 'actorName', 'createdAtMs', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.spaceId)
+        && isValidSpaceActivityKind(data.kind)
+        && isValidSpaceActivityAction(data.action)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && (!('amountCents' in data) || (data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000000))
+        && isValidId(data.actorUid)
+        && data.actorName is string
+        && data.actorName.size() >= 1
+        && data.actorName.size() <= 80
+        && data.createdAtMs is int
+        && data.createdAtMs > 0
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'activeSpaceId', 'spaceLastSeenMs', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /spaces/{spaceId} {
+      allow get: if isSignedIn()
+        && isValidId(spaceId)
+        && (request.auth.uid in existing().memberIds);
+      allow list: if isSignedIn()
+        && (request.auth.uid in resource.data.memberIds);
+      allow create: if isVerified()
+        && isValidId(spaceId)
+        && isValidSpace(incoming())
+        && incoming().id == spaceId
+        && incoming().createdBy == request.auth.uid
+        && incoming().ownerId == request.auth.uid
+        && incoming().memberIds.size() == 1
+        && (request.auth.uid in incoming().memberIds)
+        && incoming().members.keys().hasOnly([request.auth.uid])
+        && isValidMemberEntry(incoming().members[request.auth.uid])
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/inviteCodes/$(incoming().inviteCode));
+      allow update: if isVerified()
+        && isValidId(spaceId)
+        && isValidSpace(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().ownerId == existing().ownerId
+        && incoming().inviteCode == existing().inviteCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Join via valid invite code (adds only self)
+          (
+            !(request.auth.uid in existing().memberIds)
+            && (request.auth.uid in incoming().memberIds)
+            && incoming().memberIds.size() == existing().memberIds.size() + 1
+            && incoming().memberIds.hasAll(existing().memberIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'members', 'updatedAt'])
+            && incoming().members.keys().hasAll(existing().members.keys())
+            && incoming().members.diff(existing().members).affectedKeys().hasOnly([request.auth.uid])
+            && isValidMemberEntry(incoming().members[request.auth.uid])
+            && exists(/databases/$(database)/documents/inviteCodes/$(existing().inviteCode))
+          )
+          // Action 2: Current member updates space name, kind, budget, or split percentages
+          || (
+            (request.auth.uid in existing().memberIds)
+            && incoming().memberIds == existing().memberIds
+            && incoming().members.keys().hasAll(existing().members.keys())
+            && incoming().members.keys().hasOnly(existing().members.keys())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'kind', 'monthlyBudgetCents', 'members', 'updatedAt'])
+          )
+          // Action 3: Non-owner leaves space (removes only self)
+          || (
+            (request.auth.uid in existing().memberIds)
+            && request.auth.uid != existing().ownerId
+            && !(request.auth.uid in incoming().memberIds)
+            && incoming().memberIds.size() == existing().memberIds.size() - 1
+            && existing().memberIds.hasAll(incoming().memberIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'members', 'updatedAt'])
+            && existing().members.diff(incoming().members).affectedKeys().hasOnly([request.auth.uid])
+          )
+        );
+      allow delete: if isVerified()
+        && isValidId(spaceId)
+        && existing().ownerId == request.auth.uid;
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(expenseId) && isSpaceMember(spaceId);
+        allow list: if isSpaceMember(spaceId);
+        allow create: if isVerified()
+          && isValidId(expenseId)
+          && isSpaceMember(spaceId)
+          && isValidExpense(incoming())
+          && incoming().id == expenseId
+          && incoming().spaceId == spaceId
+          && incoming().createdBy == request.auth.uid
+          && (incoming().paidBy in get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberIds)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(expenseId)
+          && isSpaceMember(spaceId)
+          && isValidExpense(incoming())
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && (incoming().paidBy in get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberIds)
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amountCents', 'category', 'paidBy', 'splitMode',
+            'participantIds', 'sharesCents', 'isRecurring', 'expenseDate',
+            'monthKey', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerified()
+          && isValidId(expenseId)
+          && isSpaceMember(spaceId);
+      }
+
+      match /recurring_rules/{ruleId} {
+        allow get: if isValidId(ruleId) && isSpaceMember(spaceId);
+        allow list: if isSpaceMember(spaceId);
+        allow create: if isVerified()
+          && isValidId(ruleId)
+          && isSpaceMember(spaceId)
+          && isValidRecurringRule(incoming())
+          && incoming().id == ruleId
+          && incoming().spaceId == spaceId
+          && incoming().createdBy == request.auth.uid
+          && (incoming().paidBy in get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberIds)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(ruleId)
+          && isSpaceMember(spaceId)
+          && isValidRecurringRule(incoming())
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && (incoming().paidBy in get(/databases/$(database)/documents/spaces/$(spaceId)).data.memberIds)
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'amountCents', 'category', 'paidBy', 'splitMode',
+            'participantIds', 'mode', 'frequency', 'nextDueDate',
+            'lastRunDate', 'active', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isVerified()
+          && isValidId(ruleId)
+          && isSpaceMember(spaceId);
+      }
+
+      match /shopping_items/{itemId} {
+        allow get: if isValidId(itemId) && isSpaceMember(spaceId);
+        allow list: if isSpaceMember(spaceId);
+        allow create: if isVerified()
+          && isValidId(itemId)
+          && isSpaceMember(spaceId)
+          && isValidShoppingItem(incoming())
+          && incoming().id == itemId
+          && incoming().spaceId == spaceId
+          && incoming().addedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(itemId)
+          && isSpaceMember(spaceId)
+          && isValidShoppingItem(incoming())
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().addedBy == existing().addedBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'checkedBy', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantity', 'priceCents', 'itemType', 'checked', 'checkedBy', 'updatedAt'])
+          );
+        allow delete: if isVerified()
+          && isValidId(itemId)
+          && isSpaceMember(spaceId);
+      }
+
+      match /shopping_presets/{presetId} {
+        allow get: if isValidId(presetId) && isSpaceMember(spaceId);
+        allow list: if isSpaceMember(spaceId);
+        allow create: if isVerified()
+          && isValidId(presetId)
+          && isSpaceMember(spaceId)
+          && isValidShoppingPreset(incoming())
+          && incoming().id == presetId
+          && incoming().spaceId == spaceId
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(presetId)
+          && isSpaceMember(spaceId)
+          && isValidShoppingPreset(incoming())
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'quantity', 'priceCents', 'itemType', 'updatedAt']);
+        allow delete: if isVerified()
+          && isValidId(presetId)
+          && isSpaceMember(spaceId);
+      }
+
+      match /shopping_bundles/{bundleId} {
+        allow get: if isValidId(bundleId) && isSpaceMember(spaceId);
+        allow list: if isSpaceMember(spaceId);
+        allow create: if isVerified()
+          && isValidId(bundleId)
+          && isSpaceMember(spaceId)
+          && isValidShoppingBundle(incoming())
+          && incoming().id == bundleId
+          && incoming().spaceId == spaceId
+          && incoming().createdBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerified()
+          && isValidId(bundleId)
+          && isSpaceMember(spaceId)
+          && isValidShoppingBundle(incoming())
+          && incoming().id == existing().id
+          && incoming().spaceId == existing().spaceId
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'items', 'updatedAt']);
+        allow delete: if isVerified()
+          && isValidId(bundleId)
+          && isSpaceMember(spaceId);
+      }
+
+      match /activities/{activityId} {
+        allow get: if isValidId(activityId) && isSpaceMember(spaceId);
+        allow list: if isSpaceMember(spaceId);
+        allow create: if isVerified()
+          && isValidId(activityId)
+          && isSpaceMember(spaceId)
+          && isValidSpaceActivity(incoming())
+          && incoming().id == activityId
+          && incoming().spaceId == spaceId
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
+    }
+
+    match /inviteCodes/{code} {
+      allow get: if isSignedIn() && isValidInviteCode(code);
+      allow list: if false;
+      allow create: if isVerified()
+        && isValidInviteCode(code)
+        && isValidInviteCodeDoc(incoming())
+        && incoming().code == code
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/spaces/$(incoming().spaceId));
+      allow update: if false;
+      allow delete: if isVerified()
+        && isValidInviteCode(code)
+        && existing().createdBy == request.auth.uid;
+    }
+  }
+}
